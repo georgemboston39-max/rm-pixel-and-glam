@@ -412,7 +412,7 @@ export default function HomePage() {
       <footer className="mt-16 border-t border-stone-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 py-8 text-sm text-stone-500 sm:flex-row sm:px-6 lg:px-8">
           <p className="font-semibold text-stone-800">
-            RM Pixel &amp; Glam © {new Date().getFullYear()}
+            RM Pixel &amp; Glam © 2026
           </p>
           <p>Box &amp; Can Perfumes • Facial Care • Hair Growth • Body Care</p>
         </div>
