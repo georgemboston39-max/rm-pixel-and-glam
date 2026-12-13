@@ -39,8 +39,8 @@ interface CartItem extends Product {
   quantity: number;
 }
 
-// Replace with your business WhatsApp number (233 + 9 digits, no + sign)
-const STORE_WHATSAPP = "233246487063";
+// Replace with your WhatsApp number in international format without '+' (e.g. 233241234567)
+const STORE_WHATSAPP = "233500000000";
 
 const CATEGORIES: Category[] = [
   "All",
@@ -141,15 +141,21 @@ export default function HomePage() {
 
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!customerName || !customerPhone || !deliveryAddress || cart.length === 0)
+    if (
+      !customerName.trim() ||
+      !customerPhone.trim() ||
+      !deliveryAddress.trim() ||
+      cart.length === 0
+    ) {
       return;
+    }
 
     setPlacingOrder(true);
     const { error } = await supabase.from("orders").insert([
       {
-        customer_name: customerName,
-        customer_phone: customerPhone,
-        delivery_address: deliveryAddress,
+        customer_name: customerName.trim(),
+        customer_phone: customerPhone.trim(),
+        delivery_address: deliveryAddress.trim(),
         items: cart.map((item) => ({
           id: item.id,
           name: item.name,
@@ -168,7 +174,6 @@ export default function HomePage() {
       return;
     }
 
-    // Build pre-filled WhatsApp receipt
     const itemLines = cart
       .map(
         (item) =>
@@ -178,16 +183,16 @@ export default function HomePage() {
       )
       .join("\n");
 
-    const message =
-      `Hello RM Pixel & Glam! ✨ I just placed an order:\n\n` +
-      `*Name:* ${customerName}\n` +
-      `*Phone:* ${customerPhone}\n` +
-      `*Location:* ${deliveryAddress}\n\n` +
+    const whatsappText =
+      `Hello RM Pixel & Glam! ✨ New order received:\n\n` +
+      `*Customer:* ${customerName.trim()}\n` +
+      `*Phone:* ${customerPhone.trim()}\n` +
+      `*Delivery Location:* ${deliveryAddress.trim()}\n\n` +
       `*Items:*\n${itemLines}\n\n` +
       `*Total:* ₵${totalAmount.toFixed(2)}`;
 
     const whatsappUrl = `https://wa.me/${STORE_WHATSAPP}?text=${encodeURIComponent(
-      message
+      whatsappText
     )}`;
 
     setCart([]);
@@ -195,7 +200,7 @@ export default function HomePage() {
     setCustomerPhone("");
     setDeliveryAddress("");
     setIsCartOpen(false);
-    showToast("Order saved! Opening WhatsApp...");
+    showToast("Order placed! Opening WhatsApp...");
     window.open(whatsappUrl, "_blank");
   };
 
@@ -521,7 +526,6 @@ export default function HomePage() {
                     </div>
                   ))}
 
-                  {/* Customer Delivery Details Form */}
                   <form
                     id="checkout-form"
                     onSubmit={handlePlaceOrder}

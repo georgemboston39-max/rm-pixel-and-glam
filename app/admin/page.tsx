@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { supabase } from "../../lib/supabase";
 import {
   PlusCircle,
@@ -26,9 +26,14 @@ const CATEGORIES = [
   "Pomade",
 ];
 
-const ORDER_STATUSES = ["Pending", "Out for Delivery", "Delivered", "Cancelled"];
+const ORDER_STATUSES = [
+  "Pending",
+  "Out for Delivery",
+  "Delivered",
+  "Cancelled",
+];
 
-// Change this PIN to your preferred secret admin code
+// Change this PIN to your own secret code
 const ADMIN_PIN = "1234";
 
 interface Product {
@@ -37,9 +42,16 @@ interface Product {
   category: string;
   price: number;
   size: string;
-  badge: string;
+  badge: string | null;
   image_url: string | null;
   in_stock: boolean;
+}
+
+interface OrderItem {
+  id?: string;
+  name: string;
+  quantity: number;
+  price: number;
 }
 
 interface Order {
@@ -47,7 +59,7 @@ interface Order {
   customer_name: string;
   customer_phone: string;
   delivery_address: string;
-  items: { name: string; quantity: number; price: number }[];
+  items: OrderItem[];
   total_amount: number;
   status: string;
   created_at: string;
@@ -61,11 +73,11 @@ export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState<"products" | "orders">("products");
   const [products, setProducts] = useState<Product[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  // Form states
+  // Add Product Form State
   const [name, setName] = useState("");
   const [category, setCategory] = useState(CATEGORIES[0]);
   const [price, setPrice] = useState("");
@@ -73,24 +85,47 @@ export default function AdminDashboard() {
   const [badge, setBadge] = useState("");
   const [imageFile, setImageFile] = useState<File | null>(null);
 
-  const notify = (msg: string) => {
+  const notify = useCallback((msg: string) => {
     setMessage(msg);
     setTimeout(() => setMessage(null), 3000);
-  };
+  }, []);
+
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    const { data: prodData, error: prodError } = await supabase
+      .from("products")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    const { data: orderData, error: orderError } = await supabase
+      .from("orders")
+      .select("*")
+      .order("created_at", { ascending: false });
+
+    if (!prodError && prodData) setProducts(prodData);
+    if (!orderError && orderData) setOrders(orderData);
+    setLoading(false);
+  }, []);
 
   useEffect(() => {
-    const savedAuth = sessionStorage.getItem("rm_admin_unlocked");
+    const savedAuth = sessionStorage.getItem("rm_pixel_glam_admin");
     if (savedAuth === "true") {
       setIsUnlocked(true);
     }
   }, []);
 
+  useEffect(() => {
+    if (isUnlocked) {
+      fetchData();
+    }
+  }, [isUnlocked, fetchData]);
+
   const handlePinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (pinInput === ADMIN_PIN) {
+    if (pinInput.trim() === ADMIN_PIN) {
       setIsUnlocked(true);
       setPinError(false);
-      sessionStorage.setItem("rm_admin_unlocked", "true");
+      sessionStorage.setItem("rm_pixel_glam_admin", "true");
     } else {
       setPinError(true);
     }
@@ -99,45 +134,22 @@ export default function AdminDashboard() {
   const handleLock = () => {
     setIsUnlocked(false);
     setPinInput("");
-    sessionStorage.removeItem("rm_admin_unlocked");
+    sessionStorage.removeItem("rm_pixel_glam_admin");
   };
-
-  const fetchData = async () => {
-    setLoading(true);
-    const { data: prodData } = await supabase
-      .from("products")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    const { data: orderData } = await supabase
-      .from("orders")
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (prodData) setProducts(prodData);
-    if (orderData) setOrders(orderData);
-    setLoading(false);
-  };
-
-  useEffect(() => {
-    if (isUnlocked) {
-      fetchData();
-    }
-  }, [isUnlocked]);
 
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !price) return;
+    if (!name.trim() || !price) return;
 
     setSubmitting(true);
     let uploadedImageUrl: string | null = null;
 
     try {
       if (imageFile) {
-        const fileExt = imageFile.name.split(".").pop();
+        const fileExt = imageFile.name.split(".").pop() || "jpg";
         const fileName = `${Date.now()}-${Math.random()
           .toString(36)
-          .substring(2)}.${fileExt}`;
+          .substring(2, 8)}.${fileExt}`;
 
         const { error: uploadError } = await supabase.storage
           .from("product-images")
@@ -154,11 +166,11 @@ export default function AdminDashboard() {
 
       const { error: insertError } = await supabase.from("products").insert([
         {
-          name,
+          name: name.trim(),
           category,
           price: parseFloat(price),
-          size: size || "Standard",
-          badge: badge || null,
+          size: size.trim() || "Standard",
+          badge: badge.trim() || null,
           image_url: uploadedImageUrl,
           in_stock: true,
         },
@@ -171,23 +183,24 @@ export default function AdminDashboard() {
       setSize("");
       setBadge("");
       setImageFile(null);
-      notify("Product added to RM Pixel & Glam!");
-      fetchData();
+      notify("Product published to RM Pixel & Glam!");
+      await fetchData();
     } catch (err: unknown) {
-      const errorMessage =
-        err instanceof Error ? err.message : "Failed to add product";
-      alert("Error: " + errorMessage);
+      const msg = err instanceof Error ? err.message : "Could not save product";
+      alert("Error: " + msg);
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleDeleteProduct = async (id: string) => {
-    if (!confirm("Delete this product from the store?")) return;
+    if (!confirm("Delete this product permanently?")) return;
     const { error } = await supabase.from("products").delete().eq("id", id);
     if (!error) {
-      notify("Product removed.");
-      fetchData();
+      notify("Product deleted.");
+      setProducts((prev) => prev.filter((item) => item.id !== id));
+    } else {
+      alert("Delete failed: " + error.message);
     }
   };
 
@@ -198,26 +211,29 @@ export default function AdminDashboard() {
       .eq("id", orderId);
 
     if (!error) {
-      notify(`Order marked as ${newStatus}`);
+      notify(`Order updated to ${newStatus}`);
       setOrders((prev) =>
-        prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
+        prev.map((ord) => (ord.id === orderId ? { ...ord, status: newStatus } : ord))
       );
+    } else {
+      alert("Status update failed: " + error.message);
     }
   };
 
   const handleDeleteOrder = async (orderId: string) => {
-    if (!confirm("Delete this order record?")) return;
+    if (!confirm("Delete this order?")) return;
     const { error } = await supabase.from("orders").delete().eq("id", orderId);
     if (!error) {
       notify("Order deleted.");
-      setOrders((prev) => prev.filter((o) => o.id !== orderId));
+      setOrders((prev) => prev.filter((ord) => ord.id !== orderId));
+    } else {
+      alert("Delete failed: " + error.message);
     }
   };
 
-  // PIN Lock Screen
   if (!isUnlocked) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#FAF8F5] px-4">
+      <div className="flex min-h-screen items-center justify-center bg-[#FAF8F5] px-4 text-stone-900">
         <div className="w-full max-w-sm rounded-2xl border border-stone-200 bg-white p-8 shadow-sm">
           <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-rose-100 text-rose-700">
             <Lock className="h-6 w-6" />
@@ -226,7 +242,7 @@ export default function AdminDashboard() {
             RM Pixel &amp; Glam Admin
           </h1>
           <p className="mt-1 text-center text-xs text-stone-500">
-            Enter your admin PIN to manage products and orders
+            Enter your admin PIN to access inventory and orders
           </p>
 
           <form onSubmit={handlePinSubmit} className="mt-6 space-y-4">
@@ -238,27 +254,27 @@ export default function AdminDashboard() {
                 setPinInput(e.target.value);
                 setPinError(false);
               }}
-              placeholder="Enter PIN"
+              placeholder="Enter Admin PIN"
               className="w-full rounded-xl border border-stone-300 px-4 py-3 text-center text-lg font-bold tracking-widest focus:border-rose-600 focus:outline-none"
               autoFocus
             />
             {pinError && (
-              <p className="text-center text-xs font-medium text-red-600">
-                Incorrect PIN. Please try again.
+              <p className="text-center text-xs font-semibold text-red-600">
+                Incorrect PIN. Try again.
               </p>
             )}
             <button
               type="submit"
               className="w-full rounded-full bg-rose-700 py-3 text-sm font-bold text-white transition hover:bg-rose-800"
             >
-              Unlock Dashboard
+              Unlock Admin
             </button>
           </form>
 
           <div className="mt-6 text-center">
             <Link
               href="/"
-              className="text-xs font-medium text-stone-500 hover:text-stone-800"
+              className="text-xs font-medium text-stone-500 hover:text-stone-900"
             >
               ← Back to Storefront
             </Link>
@@ -285,9 +301,10 @@ export default function AdminDashboard() {
               RM <span className="text-rose-700">Pixel &amp; Glam</span> — Admin
             </h1>
             <p className="text-xs text-stone-500">
-              Manage your products, photos, and customer orders
+              Manage perfumes, skincare, hair care, and customer orders
             </p>
           </div>
+
           <div className="flex items-center gap-2">
             <Link
               href="/"
@@ -321,6 +338,7 @@ export default function AdminDashboard() {
             <Package className="h-4 w-4" />
             <span>Products ({products.length})</span>
           </button>
+
           <button
             onClick={() => setActiveTab("orders")}
             className={`inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition ${
@@ -342,6 +360,7 @@ export default function AdminDashboard() {
                 <PlusCircle className="h-5 w-5 text-rose-700" />
                 <span>Add New Product</span>
               </h2>
+
               <form onSubmit={handleAddProduct} className="space-y-4">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-stone-700">
@@ -463,8 +482,7 @@ export default function AdminDashboard() {
                   <p className="text-sm text-stone-500">Loading products...</p>
                 ) : products.length === 0 ? (
                   <p className="rounded-xl border border-dashed border-stone-200 p-8 text-center text-sm text-stone-500">
-                    No products uploaded yet. Add your first perfume or beauty
-                    item on the left!
+                    No products uploaded yet. Add your first item on the left!
                   </p>
                 ) : (
                   <div className="divide-y divide-stone-100">
@@ -497,6 +515,7 @@ export default function AdminDashboard() {
                             </p>
                           </div>
                         </div>
+
                         <button
                           onClick={() => handleDeleteProduct(prod.id)}
                           className="rounded-lg p-2 text-stone-400 hover:bg-red-50 hover:text-red-600"
@@ -512,12 +531,14 @@ export default function AdminDashboard() {
             </div>
           </div>
         ) : (
-          /* Orders Tab with Status Selector */
+          /* Orders Tab */
           <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-xs">
             <h2 className="mb-4 text-base font-bold text-stone-900">
               Customer Orders
             </h2>
-            {orders.length === 0 ? (
+            {loading ? (
+              <p className="text-sm text-stone-500">Loading orders...</p>
+            ) : orders.length === 0 ? (
               <p className="rounded-xl border border-dashed border-stone-200 p-8 text-center text-sm text-stone-500">
                 No customer orders yet.
               </p>
@@ -583,7 +604,7 @@ export default function AdminDashboard() {
                       {order.items?.map((item, idx) => (
                         <li key={idx}>
                           • {item.quantity}x {item.name} (₵
-                          {(item.price * item.quantity).toFixed(2)})
+                          {(Number(item.price) * item.quantity).toFixed(2)})
                         </li>
                       ))}
                     </ul>
