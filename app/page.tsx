@@ -39,6 +39,9 @@ interface CartItem extends Product {
   quantity: number;
 }
 
+// Replace with your business WhatsApp number (233 + 9 digits, no + sign)
+const STORE_WHATSAPP = "233246487063";
+
 const CATEGORIES: Category[] = [
   "All",
   "Box Perfumes",
@@ -67,7 +70,7 @@ export default function HomePage() {
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    setTimeout(() => setToastMessage(null), 3500);
   };
 
   useEffect(() => {
@@ -165,12 +168,35 @@ export default function HomePage() {
       return;
     }
 
+    // Build pre-filled WhatsApp receipt
+    const itemLines = cart
+      .map(
+        (item) =>
+          `• ${item.quantity}x ${item.name} — ₵${(
+            Number(item.price) * item.quantity
+          ).toFixed(2)}`
+      )
+      .join("\n");
+
+    const message =
+      `Hello RM Pixel & Glam! ✨ I just placed an order:\n\n` +
+      `*Name:* ${customerName}\n` +
+      `*Phone:* ${customerPhone}\n` +
+      `*Location:* ${deliveryAddress}\n\n` +
+      `*Items:*\n${itemLines}\n\n` +
+      `*Total:* ₵${totalAmount.toFixed(2)}`;
+
+    const whatsappUrl = `https://wa.me/${STORE_WHATSAPP}?text=${encodeURIComponent(
+      message
+    )}`;
+
     setCart([]);
     setCustomerName("");
     setCustomerPhone("");
     setDeliveryAddress("");
     setIsCartOpen(false);
-    showToast("Order placed! Thank you for shopping with RM Pixel & Glam.");
+    showToast("Order saved! Opening WhatsApp...");
+    window.open(whatsappUrl, "_blank");
   };
 
   return (
@@ -549,7 +575,9 @@ export default function HomePage() {
                   disabled={placingOrder}
                   className="w-full rounded-full bg-rose-700 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-rose-800 disabled:opacity-60"
                 >
-                  {placingOrder ? "Placing Order..." : "Confirm Order"}
+                  {placingOrder
+                    ? "Placing Order..."
+                    : "Confirm & Send via WhatsApp"}
                 </button>
               </div>
             )}
