@@ -65,6 +65,29 @@ interface Order {
   created_at: string;
 }
 
+function createSafeStorageFileName(originalName: string): string {
+  const parts = originalName.split(".");
+  const rawExt = parts.length > 1 ? parts.pop() || "jpg" : "jpg";
+  const baseName = parts.join(".");
+
+  const safeBase = baseName
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40) || "product";
+
+  const safeExt = rawExt
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "")
+    .slice(0, 6) || "jpg";
+
+  const uniqueSuffix = `${Date.now()}-${Math.random()
+    .toString(36)
+    .substring(2, 8)}`;
+
+  return `${safeBase}-${uniqueSuffix}.${safeExt}`;
+}
+
 export default function AdminDashboard() {
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [pinInput, setPinInput] = useState("");
@@ -146,14 +169,14 @@ export default function AdminDashboard() {
 
     try {
       if (imageFile) {
-        const fileExt = imageFile.name.split(".").pop() || "jpg";
-        const fileName = `${Date.now()}-${Math.random()
-          .toString(36)
-          .substring(2, 8)}.${fileExt}`;
+        const fileName = createSafeStorageFileName(imageFile.name);
 
         const { error: uploadError } = await supabase.storage
           .from("product-images")
-          .upload(fileName, imageFile);
+          .upload(fileName, imageFile, {
+            cacheControl: "3600",
+            upsert: false,
+          });
 
         if (uploadError) throw uploadError;
 
@@ -213,7 +236,9 @@ export default function AdminDashboard() {
     if (!error) {
       notify(`Order updated to ${newStatus}`);
       setOrders((prev) =>
-        prev.map((ord) => (ord.id === orderId ? { ...ord, status: newStatus } : ord))
+        prev.map((ord) =>
+          ord.id === orderId ? { ...ord, status: newStatus } : ord
+        )
       );
     } else {
       alert("Status update failed: " + error.message);
