@@ -73,13 +73,6 @@ const CATEGORIES = [
   "Pomade",
 ];
 
-const DELIVERY_ZONES = [
-  { label: "Central Cape Coast / Kotokuraba", fee: 15 },
-  { label: "UCC / Ayensu / Apewosika", fee: 20 },
-  { label: "Pedu / Abura / Ola", fee: 20 },
-  { label: "Elmina / Moree / Outskirts", fee: 35 },
-];
-
 const PAYMENT_METHODS = [
   "MTN Mobile Money (MoMo)",
   "Cash / MoMo on Delivery",
@@ -128,14 +121,11 @@ export default function HomePage() {
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [inStockOnly, setInStockOnly] = useState<boolean>(false);
 
-  // Glam Bag & Checkout state
+  // Glam Bag & Checkout state (delivery charged per client location)
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isBagOpen, setIsBagOpen] = useState<boolean>(false);
   const [customerName, setCustomerName] = useState<string>("");
   const [customerPhone, setCustomerPhone] = useState<string>("");
-  const [deliveryZone, setDeliveryZone] = useState<string>(
-    DELIVERY_ZONES[0].label
-  );
   const [deliveryAddress, setDeliveryAddress] = useState<string>("");
   const [paymentMethod, setPaymentMethod] = useState<string>(
     PAYMENT_METHODS[0]
@@ -183,12 +173,6 @@ export default function HomePage() {
       if (saved && typeof saved === "object") {
         if (saved.customerName) setCustomerName(String(saved.customerName));
         if (saved.customerPhone) setCustomerPhone(String(saved.customerPhone));
-        if (
-          saved.deliveryZone &&
-          DELIVERY_ZONES.some((z) => z.label === saved.deliveryZone)
-        ) {
-          setDeliveryZone(String(saved.deliveryZone));
-        }
         if (saved.deliveryAddress)
           setDeliveryAddress(String(saved.deliveryAddress));
         if (saved.customerName || saved.customerPhone) {
@@ -351,14 +335,6 @@ export default function HomePage() {
     [cart]
   );
 
-  const deliveryFee = useMemo(() => {
-    if (cart.length === 0) return 0;
-    const found = DELIVERY_ZONES.find((z) => z.label === deliveryZone);
-    return found ? found.fee : 20;
-  }, [cart.length, deliveryZone]);
-
-  const grandTotal = subtotal + deliveryFee;
-
   const filteredProducts = useMemo(() => {
     return products.filter((product) => {
       const matchesCategory =
@@ -380,17 +356,12 @@ export default function HomePage() {
   const buildWhatsAppOrderUrl = (
     orderRefId?: string,
     itemsSnapshot?: CartItem[],
-    subtotalSnapshot?: number,
-    deliveryFeeSnapshot?: number,
-    totalSnapshot?: number
+    subtotalSnapshot?: number
   ) => {
-    const activeItems = itemsSnapshot && itemsSnapshot.length > 0 ? itemsSnapshot : cart;
+    const activeItems =
+      itemsSnapshot && itemsSnapshot.length > 0 ? itemsSnapshot : cart;
     const activeSubtotal =
       typeof subtotalSnapshot === "number" ? subtotalSnapshot : subtotal;
-    const activeDelivery =
-      typeof deliveryFeeSnapshot === "number" ? deliveryFeeSnapshot : deliveryFee;
-    const activeTotal =
-      typeof totalSnapshot === "number" ? totalSnapshot : grandTotal;
 
     const lines = activeItems.map(
       (item, idx) =>
@@ -406,14 +377,13 @@ export default function HomePage() {
       ``,
       ...lines,
       ``,
-      `Items Subtotal: ₵${activeSubtotal.toFixed(2)}`,
-      `Delivery (${deliveryZone}): ₵${activeDelivery.toFixed(2)}`,
-      `Total: ₵${activeTotal.toFixed(2)}`,
+      `Items Total: ₵${activeSubtotal.toFixed(2)}`,
+      `Delivery: Charged according to client location`,
       `Payment Method: ${paymentMethod}`,
       ``,
       `Customer Name: ${customerName || "N/A"}`,
       `Phone: ${customerPhone || "N/A"}`,
-      `Landmark / Address: ${deliveryAddress || "N/A"}`,
+      `Client Location / Landmark: ${deliveryAddress || "N/A"}`,
     ].join("\n");
 
     return `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
@@ -431,29 +401,27 @@ export default function HomePage() {
 
     if (!customerName.trim() || !customerPhone.trim() || !deliveryAddress.trim()) {
       setOrderError(
-        "Please enter your name, phone number, and Cape Coast delivery landmark/address."
+        "Please enter your name, phone number, and delivery location."
       );
       return;
     }
 
     const itemsSnapshot = cart.map((i) => ({ ...i }));
     const subtotalSnapshot = subtotal;
-    const deliveryFeeSnapshot = deliveryFee;
-    const totalSnapshot = grandTotal;
-    const fullAddress = `${deliveryZone} — ${deliveryAddress.trim()}`;
+    const cleanAddress = deliveryAddress.trim();
 
     const orderPayload = {
       customer_name: customerName.trim(),
       customer_phone: customerPhone.trim(),
-      delivery_address: fullAddress,
+      delivery_address: cleanAddress,
       items: itemsSnapshot.map((item) => ({
         id: item.id,
         name: item.name,
         price: Number(item.price),
         quantity: item.quantity,
       })),
-      total_amount: totalSnapshot,
-      delivery_fee: deliveryFeeSnapshot,
+      total_amount: subtotalSnapshot,
+      delivery_fee: 0,
       payment_method: paymentMethod,
       status: "Pending",
     };
@@ -496,7 +464,6 @@ export default function HomePage() {
         createdOrderId = String(insertedRows[0].id);
       }
 
-      // Decrement stock_qty safely if tracked
       for (const item of itemsSnapshot) {
         if (item.maxQty !== null && item.maxQty !== undefined) {
           const nextStock = Math.max(0, Number(item.maxQty) - item.quantity);
@@ -510,15 +477,13 @@ export default function HomePage() {
         }
       }
 
-      // Save repeat-buyer details in localStorage
       try {
         localStorage.setItem(
           SAVED_CUSTOMER_KEY,
           JSON.stringify({
             customerName: customerName.trim(),
             customerPhone: customerPhone.trim(),
-            deliveryZone,
-            deliveryAddress: deliveryAddress.trim(),
+            deliveryAddress: cleanAddress,
           })
         );
         setIsRepeatBuyerLoaded(true);
@@ -526,7 +491,6 @@ export default function HomePage() {
         // ignore
       }
 
-      // Open downloadable & printable customer receipt
       setCustomerReceipt({
         orderId: createdOrderId,
         createdAt: new Date().toLocaleString("en-GB", {
@@ -538,8 +502,7 @@ export default function HomePage() {
         }),
         customerName: customerName.trim(),
         customerPhone: customerPhone.trim(),
-        deliveryZone,
-        deliveryAddress: deliveryAddress.trim(),
+        deliveryAddress: cleanAddress,
         paymentMethod,
         items: itemsSnapshot.map((item) => ({
           name: item.name,
@@ -547,12 +510,11 @@ export default function HomePage() {
           quantity: item.quantity,
         })),
         subtotal: subtotalSnapshot,
-        deliveryFee: deliveryFeeSnapshot,
-        totalAmount: totalSnapshot,
+        totalAmount: subtotalSnapshot,
       });
 
       setOrderSuccess(
-        "Order received! Your receipt is ready to download or print."
+        "Order received! Delivery is charged according to your location, and your receipt is ready."
       );
       setCart([]);
       setIsBagOpen(false);
@@ -617,27 +579,27 @@ export default function HomePage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] pb-24 text-stone-900 md:pb-0">
+    <div className="min-h-screen bg-white pb-24 text-pink-950 md:pb-0">
       {/* Toast Banner */}
       {toastMessage && (
-        <div className="fixed bottom-20 left-4 right-4 z-50 mx-auto flex max-w-sm items-center justify-center gap-2 rounded-full bg-stone-900 px-4 py-2.5 text-xs font-bold text-white shadow-xl md:bottom-5">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-rose-400" />
+        <div className="fixed bottom-20 left-4 right-4 z-50 mx-auto flex max-w-sm items-center justify-center gap-2 rounded-full bg-pink-600 px-4 py-2.5 text-xs font-bold text-white shadow-xl md:bottom-5">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-pink-100" />
           <span className="truncate">{toastMessage}</span>
         </div>
       )}
 
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-[#FAF8F5]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-pink-100 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6 lg:px-8">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-700 to-stone-950 text-xs font-extrabold tracking-wider text-white shadow-sm">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gradient-to-br from-pink-500 to-rose-600 text-xs font-extrabold tracking-wider text-white shadow-sm">
               RM
             </div>
             <div>
-              <span className="block text-base font-extrabold tracking-tight text-stone-900 sm:text-lg">
+              <span className="block text-base font-extrabold tracking-tight text-pink-950 sm:text-lg">
                 RM Pixel &amp; Glam
               </span>
-              <span className="block text-[11px] font-medium text-stone-500">
+              <span className="block text-[11px] font-medium text-pink-700/80">
                 Perfumes • Skincare • Beauty Essentials
               </span>
             </div>
@@ -647,17 +609,17 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setIsFlyerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-800 transition hover:bg-rose-100"
+              className="inline-flex items-center gap-1.5 rounded-full border border-pink-200 bg-pink-50 px-3.5 py-2 text-xs font-extrabold text-pink-700 transition hover:bg-pink-100"
               title="Download or share store flyer on WhatsApp, Facebook & TikTok"
             >
-              <Sparkles className="h-3.5 w-3.5 text-rose-700" />
+              <Sparkles className="h-3.5 w-3.5 text-pink-600" />
               <span className="hidden sm:inline">Store Flyer</span>
               <span className="sm:hidden">Flyer</span>
             </button>
 
             <Link
               href="/admin"
-              className="hidden rounded-full border border-stone-200 bg-white px-3.5 py-2 text-xs font-bold text-stone-700 transition hover:border-rose-300 hover:text-rose-700 sm:inline-flex"
+              className="hidden rounded-full border border-pink-200 bg-white px-3.5 py-2 text-xs font-bold text-pink-800 transition hover:bg-pink-50 sm:inline-flex"
             >
               Admin
             </Link>
@@ -665,12 +627,12 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setIsBagOpen(true)}
-              className="relative inline-flex items-center gap-2 rounded-full bg-rose-700 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-rose-800 sm:text-sm"
+              className="relative inline-flex items-center gap-2 rounded-full bg-pink-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-pink-700 sm:text-sm"
             >
               <ShoppingBag className="h-4 w-4" />
               <span>Glam Bag</span>
               {totalCartCount > 0 && (
-                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-white px-1.5 text-[11px] font-extrabold text-rose-800">
+                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-white px-1.5 text-[11px] font-extrabold text-pink-700">
                   {totalCartCount}
                 </span>
               )}
@@ -680,20 +642,20 @@ export default function HomePage() {
       </header>
 
       {/* Hero Section */}
-      <section className="relative overflow-hidden border-b border-stone-200/70 bg-gradient-to-b from-rose-50/70 via-[#FAF8F5] to-[#FAF8F5]">
+      <section className="relative overflow-hidden border-b border-pink-100 bg-gradient-to-b from-pink-50 via-pink-50/40 to-white">
         <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
           <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-rose-100/80 px-3.5 py-1 text-xs font-bold text-rose-800">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-pink-100 px-3.5 py-1 text-xs font-bold text-pink-700">
               <Sparkles className="h-3.5 w-3.5" />
               <span>Curated Scents &amp; Daily Glow Essentials</span>
             </div>
 
-            <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-stone-900 sm:text-5xl">
+            <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-pink-950 sm:text-5xl">
               Signature Fragrances &amp; Radiant Skin,{" "}
-              <span className="text-rose-700">Delivered with Care.</span>
+              <span className="text-pink-600">Delivered with Care.</span>
             </h1>
 
-            <p className="mt-4 text-sm leading-relaxed text-stone-600 sm:text-base">
+            <p className="mt-4 text-sm leading-relaxed text-pink-900/75 sm:text-base">
               Explore authentic box &amp; can perfumes, nourishing facial care,
               hair growth oils, deodorants, shower gels, and pomades—built for
               effortless everyday luxury.
@@ -702,7 +664,7 @@ export default function HomePage() {
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <a
                 href="#catalog"
-                className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-6 py-3 text-xs font-extrabold text-white shadow-sm transition hover:bg-rose-700 sm:text-sm"
+                className="inline-flex items-center gap-2 rounded-full bg-pink-600 px-6 py-3 text-xs font-extrabold text-white shadow-sm transition hover:bg-pink-700 sm:text-sm"
               >
                 <span>Shop Collection</span>
                 <ChevronRight className="h-4 w-4" />
@@ -711,15 +673,15 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={() => setIsFlyerOpen(true)}
-                className="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-5 py-3 text-xs font-extrabold text-stone-800 shadow-2xs transition hover:border-rose-300 hover:text-rose-700 sm:text-sm"
+                className="inline-flex items-center gap-2 rounded-full border border-pink-200 bg-white px-5 py-3 text-xs font-extrabold text-pink-700 shadow-2xs transition hover:bg-pink-50 sm:text-sm"
               >
-                <Sparkles className="h-4 w-4 text-rose-700" />
+                <Sparkles className="h-4 w-4 text-pink-600" />
                 <span>Download &amp; Share Flyer</span>
               </button>
 
-              <div className="inline-flex items-center gap-1.5 px-2 py-2 text-xs font-semibold text-stone-500">
-                <MapPin className="h-3.5 w-3.5 text-rose-700" />
-                <span>Cape Coast Delivery &amp; MoMo / Pay on Delivery</span>
+              <div className="inline-flex items-center gap-1.5 px-2 py-2 text-xs font-semibold text-pink-800/80">
+                <MapPin className="h-3.5 w-3.5 text-pink-600" />
+                <span>Delivery by Location • MoMo &amp; Pay on Delivery</span>
               </div>
             </div>
           </div>
@@ -732,16 +694,16 @@ export default function HomePage() {
         className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10 lg:px-8"
       >
         {orderSuccess && (
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3.5 text-xs font-bold text-emerald-900 sm:text-sm">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-pink-200 bg-pink-50 px-4 py-3.5 text-xs font-bold text-pink-950 sm:text-sm">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-700" />
+              <CheckCircle2 className="h-5 w-5 shrink-0 text-pink-600" />
               <span>{orderSuccess}</span>
             </div>
             {customerReceipt && (
               <button
                 type="button"
                 onClick={() => setCustomerReceipt(customerReceipt)}
-                className="rounded-full bg-emerald-700 px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-emerald-800"
+                className="rounded-full bg-pink-600 px-3.5 py-1.5 text-xs font-extrabold text-white hover:bg-pink-700"
               >
                 View Receipt
               </button>
@@ -753,19 +715,19 @@ export default function HomePage() {
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative w-full sm:w-80">
-              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-pink-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search perfumes, serums, hair oil..."
-                className="w-full rounded-full border border-stone-200 bg-white py-2.5 pl-10 pr-4 text-sm text-stone-900 placeholder-stone-400 shadow-2xs transition focus:border-rose-400 focus:outline-none"
+                className="w-full rounded-full border border-pink-200 bg-white py-2.5 pl-10 pr-4 text-sm text-pink-950 placeholder-pink-400 shadow-2xs transition focus:border-pink-500 focus:outline-none"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-stone-400 hover:text-stone-700"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-pink-400 hover:text-pink-700"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -777,8 +739,8 @@ export default function HomePage() {
               onClick={() => setInStockOnly((prev) => !prev)}
               className={`rounded-full border px-3.5 py-2 text-xs font-extrabold transition ${
                 inStockOnly
-                  ? "border-emerald-700 bg-emerald-700 text-white"
-                  : "border-stone-200 bg-white text-stone-700 hover:border-rose-300"
+                  ? "border-pink-600 bg-pink-600 text-white"
+                  : "border-pink-200 bg-white text-pink-800 hover:bg-pink-50"
               }`}
             >
               In Stock Only
@@ -795,8 +757,8 @@ export default function HomePage() {
                   onClick={() => setSelectedCategory(category)}
                   className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold transition sm:text-sm ${
                     active
-                      ? "bg-rose-700 text-white shadow-xs"
-                      : "border border-stone-200 bg-white text-stone-700 hover:border-rose-300 hover:text-rose-700"
+                      ? "bg-pink-600 text-white shadow-xs"
+                      : "border border-pink-200 bg-white text-pink-800 hover:bg-pink-50"
                   }`}
                 >
                   {category}
@@ -812,21 +774,21 @@ export default function HomePage() {
             {Array.from({ length: 8 }).map((_, idx) => (
               <div
                 key={idx}
-                className="animate-pulse rounded-3xl border border-stone-200/80 bg-white p-3.5"
+                className="animate-pulse rounded-3xl border border-pink-100 bg-white p-3.5"
               >
-                <div className="aspect-square w-full rounded-2xl bg-stone-200/70" />
-                <div className="mt-3.5 h-3 w-20 rounded bg-stone-200/70" />
-                <div className="mt-2 h-4 w-3/4 rounded bg-stone-200/70" />
-                <div className="mt-4 h-9 w-full rounded-full bg-stone-200/70" />
+                <div className="aspect-square w-full rounded-2xl bg-pink-100/70" />
+                <div className="mt-3.5 h-3 w-20 rounded bg-pink-100/70" />
+                <div className="mt-2 h-4 w-3/4 rounded bg-pink-100/70" />
+                <div className="mt-4 h-9 w-full rounded-full bg-pink-100/70" />
               </div>
             ))}
           </div>
         ) : filteredProducts.length === 0 ? (
-          <div className="mt-10 rounded-3xl border border-dashed border-stone-300 bg-white p-12 text-center">
-            <p className="text-base font-bold text-stone-800">
+          <div className="mt-10 rounded-3xl border border-dashed border-pink-300 bg-pink-50/40 p-12 text-center">
+            <p className="text-base font-bold text-pink-950">
               No products found
             </p>
-            <p className="mt-1 text-sm text-stone-500">
+            <p className="mt-1 text-sm text-pink-700/80">
               Try clearing your search or switching to another category.
             </p>
             <button
@@ -836,7 +798,7 @@ export default function HomePage() {
                 setSearchQuery("");
                 setInStockOnly(false);
               }}
-              className="mt-4 rounded-full bg-rose-700 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-rose-800"
+              className="mt-4 rounded-full bg-pink-600 px-5 py-2.5 text-xs font-extrabold text-white hover:bg-pink-700"
             >
               Reset Filters
             </button>
@@ -854,12 +816,12 @@ export default function HomePage() {
               return (
                 <article
                   key={product.id}
-                  className="group flex flex-col justify-between rounded-3xl border border-stone-200/80 bg-white p-3.5 shadow-2xs transition duration-200 hover:-translate-y-0.5 hover:border-rose-200 hover:shadow-md sm:p-4"
+                  className="group flex flex-col justify-between rounded-3xl border border-pink-100 bg-white p-3.5 shadow-2xs transition duration-200 hover:-translate-y-0.5 hover:border-pink-300 hover:shadow-md sm:p-4"
                 >
                   <div>
                     <div
                       onClick={() => setActiveProduct(product)}
-                      className="relative aspect-square w-full cursor-pointer overflow-hidden rounded-2xl bg-rose-50/60"
+                      className="relative aspect-square w-full cursor-pointer overflow-hidden rounded-2xl bg-pink-50"
                     >
                       {product.image_url ? (
                         <img
@@ -868,45 +830,45 @@ export default function HomePage() {
                           className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
                         />
                       ) : (
-                        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-rose-100 via-amber-50 to-stone-100 p-4 text-center">
-                          <span className="text-xs font-extrabold uppercase tracking-widest text-rose-800">
+                        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-pink-100 via-pink-50 to-white p-4 text-center">
+                          <span className="text-xs font-extrabold uppercase tracking-widest text-pink-700">
                             RM Pixel &amp; Glam
                           </span>
-                          <span className="mt-1 line-clamp-2 text-xs font-semibold text-stone-600">
+                          <span className="mt-1 line-clamp-2 text-xs font-semibold text-pink-900/70">
                             {product.category}
                           </span>
                         </div>
                       )}
 
                       {product.badge && (
-                        <span className="absolute left-2.5 top-2.5 rounded-full bg-stone-900/85 px-2.5 py-1 text-[10px] font-bold tracking-wide text-white backdrop-blur-xs">
+                        <span className="absolute left-2.5 top-2.5 rounded-full bg-pink-600 px-2.5 py-1 text-[10px] font-bold tracking-wide text-white shadow-2xs">
                           {product.badge}
                         </span>
                       )}
 
                       {!available && (
-                        <span className="absolute right-2.5 top-2.5 rounded-full bg-red-600/90 px-2.5 py-1 text-[10px] font-bold text-white">
+                        <span className="absolute right-2.5 top-2.5 rounded-full bg-rose-700 px-2.5 py-1 text-[10px] font-bold text-white">
                           Sold Out
                         </span>
                       )}
                     </div>
 
-                    <div className="mt-3.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-stone-500">
+                    <div className="mt-3.5 flex items-center justify-between gap-2 text-[11px] font-semibold text-pink-700/80">
                       <span className="truncate">{product.category}</span>
-                      <span className="shrink-0 rounded-md bg-stone-100 px-2 py-0.5 text-stone-700">
+                      <span className="shrink-0 rounded-md bg-pink-50 px-2 py-0.5 text-pink-800">
                         {product.size}
                       </span>
                     </div>
 
                     <h2
                       onClick={() => setActiveProduct(product)}
-                      className="mt-1.5 line-clamp-1 cursor-pointer text-sm font-extrabold text-stone-900 transition group-hover:text-rose-700 sm:text-base"
+                      className="mt-1.5 line-clamp-1 cursor-pointer text-sm font-extrabold text-pink-950 transition group-hover:text-pink-600 sm:text-base"
                     >
                       {product.name}
                     </h2>
 
                     {product.description && (
-                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-stone-500">
+                      <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-pink-900/65">
                         {product.description}
                       </p>
                     )}
@@ -915,7 +877,7 @@ export default function HomePage() {
                       maxQty !== null &&
                       maxQty > 0 &&
                       maxQty <= 3 && (
-                        <p className="mt-1.5 text-[11px] font-extrabold text-amber-700">
+                        <p className="mt-1.5 text-[11px] font-extrabold text-pink-600">
                           Only {maxQty} left in stock
                         </p>
                       )}
@@ -923,11 +885,11 @@ export default function HomePage() {
 
                   <div className="mt-4 pt-2">
                     <div className="mb-3 flex items-baseline gap-2">
-                      <span className="text-base font-extrabold text-stone-900 sm:text-lg">
+                      <span className="text-base font-extrabold text-pink-950 sm:text-lg">
                         ₵{Number(product.price).toFixed(2)}
                       </span>
                       {hasDiscount && (
-                        <span className="text-xs font-medium text-stone-400 line-through">
+                        <span className="text-xs font-medium text-pink-400 line-through">
                           ₵{Number(product.compare_price).toFixed(2)}
                         </span>
                       )}
@@ -939,8 +901,8 @@ export default function HomePage() {
                       onClick={() => handleAddToCart(product)}
                       className={`inline-flex w-full items-center justify-center gap-1.5 rounded-full py-2.5 text-xs font-extrabold transition sm:text-sm ${
                         available
-                          ? "bg-rose-700 text-white hover:bg-rose-800 active:scale-[0.99]"
-                          : "cursor-not-allowed bg-stone-200 text-stone-500"
+                          ? "bg-pink-600 text-white hover:bg-pink-700 active:scale-[0.99]"
+                          : "cursor-not-allowed bg-pink-100 text-pink-400"
                       }`}
                     >
                       <Plus className="h-4 w-4" />
@@ -956,20 +918,20 @@ export default function HomePage() {
         {/* Customer Reviews & Feedback Section */}
         <section
           id="reviews"
-          className="mt-14 rounded-3xl border border-stone-200/80 bg-white p-5 shadow-2xs sm:p-8"
+          className="mt-14 rounded-3xl border border-pink-100 bg-pink-50/50 p-5 shadow-2xs sm:p-8"
         >
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
             <div className="lg:col-span-7">
-              <div className="flex items-center gap-2 text-rose-700">
-                <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+              <div className="flex items-center gap-2 text-pink-600">
+                <Star className="h-4 w-4 fill-pink-500 text-pink-500" />
                 <span className="text-xs font-extrabold uppercase tracking-wider">
                   Customer Reviews
                 </span>
               </div>
-              <h2 className="mt-1 text-xl font-extrabold text-stone-900 sm:text-2xl">
+              <h2 className="mt-1 text-xl font-extrabold text-pink-950 sm:text-2xl">
                 Loved by Shoppers in Cape Coast
               </h2>
-              <p className="mt-1 text-xs text-stone-500 sm:text-sm">
+              <p className="mt-1 text-xs text-pink-900/70 sm:text-sm">
                 Real feedback from customers who ordered perfumes, skincare, and
                 hair care from RM Pixel &amp; Glam.
               </p>
@@ -978,7 +940,7 @@ export default function HomePage() {
                 {reviews.map((rev) => (
                   <div
                     key={rev.id}
-                    className="rounded-2xl border border-stone-200/80 bg-[#FAF8F5] p-4"
+                    className="rounded-2xl border border-pink-100 bg-white p-4"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-0.5">
@@ -987,27 +949,27 @@ export default function HomePage() {
                             key={i}
                             className={`h-3.5 w-3.5 ${
                               i < Number(rev.rating || 5)
-                                ? "fill-amber-400 text-amber-400"
-                                : "text-stone-300"
+                                ? "fill-pink-500 text-pink-500"
+                                : "text-pink-200"
                             }`}
                           />
                         ))}
                       </div>
                       {rev.product_name && (
-                        <span className="truncate text-[10px] font-bold text-rose-700">
+                        <span className="truncate text-[10px] font-bold text-pink-600">
                           {rev.product_name}
                         </span>
                       )}
                     </div>
 
-                    <p className="mt-2.5 text-xs leading-relaxed text-stone-700">
+                    <p className="mt-2.5 text-xs leading-relaxed text-pink-950/80">
                       &ldquo;{rev.comment}&rdquo;
                     </p>
 
-                    <p className="mt-3 text-xs font-extrabold text-stone-900">
+                    <p className="mt-3 text-xs font-extrabold text-pink-950">
                       {rev.reviewer_name}
                       {rev.location ? (
-                        <span className="font-semibold text-stone-500">
+                        <span className="font-semibold text-pink-700/70">
                           {" "}
                           • {rev.location}
                         </span>
@@ -1020,18 +982,18 @@ export default function HomePage() {
 
             {/* Leave a Review Form */}
             <div className="lg:col-span-5">
-              <div className="rounded-2xl border border-stone-200 bg-[#FAF8F5] p-5">
-                <h3 className="text-base font-extrabold text-stone-900">
+              <div className="rounded-2xl border border-pink-200 bg-white p-5">
+                <h3 className="text-base font-extrabold text-pink-950">
                   Leave a Review
                 </h3>
-                <p className="mt-0.5 text-xs text-stone-500">
+                <p className="mt-0.5 text-xs text-pink-800/70">
                   Share your experience with your scent, skincare, or delivery.
                 </p>
 
                 <form onSubmit={handleReviewSubmit} className="mt-4 space-y-3">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-stone-700">
+                      <label className="mb-1 block text-xs font-bold text-pink-900">
                         Your Name *
                       </label>
                       <input
@@ -1040,11 +1002,11 @@ export default function HomePage() {
                         value={reviewerName}
                         onChange={(e) => setReviewerName(e.target.value)}
                         placeholder="e.g., Ama Mensah"
-                        className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs focus:border-rose-500 focus:outline-none"
+                        className="w-full rounded-xl border border-pink-200 bg-white px-3 py-2 text-xs focus:border-pink-500 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-stone-700">
+                      <label className="mb-1 block text-xs font-bold text-pink-900">
                         Area / Location
                       </label>
                       <input
@@ -1052,14 +1014,14 @@ export default function HomePage() {
                         value={reviewerLocation}
                         onChange={(e) => setReviewerLocation(e.target.value)}
                         placeholder="e.g., UCC, Cape Coast"
-                        className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs focus:border-rose-500 focus:outline-none"
+                        className="w-full rounded-xl border border-pink-200 bg-white px-3 py-2 text-xs focus:border-pink-500 focus:outline-none"
                       />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-stone-700">
+                      <label className="mb-1 block text-xs font-bold text-pink-900">
                         Item Bought (Optional)
                       </label>
                       <input
@@ -1067,11 +1029,11 @@ export default function HomePage() {
                         value={reviewerProduct}
                         onChange={(e) => setReviewerProduct(e.target.value)}
                         placeholder="e.g., Lattafa Khamrah"
-                        className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs focus:border-rose-500 focus:outline-none"
+                        className="w-full rounded-xl border border-pink-200 bg-white px-3 py-2 text-xs focus:border-pink-500 focus:outline-none"
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-stone-700">
+                      <label className="mb-1 block text-xs font-bold text-pink-900">
                         Rating
                       </label>
                       <select
@@ -1079,7 +1041,7 @@ export default function HomePage() {
                         onChange={(e) =>
                           setReviewerRating(Number(e.target.value))
                         }
-                        className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-bold focus:border-rose-500 focus:outline-none"
+                        className="w-full rounded-xl border border-pink-200 bg-white px-3 py-2 text-xs font-bold focus:border-pink-500 focus:outline-none"
                       >
                         <option value={5}>5 Stars — Excellent</option>
                         <option value={4}>4 Stars — Very Good</option>
@@ -1091,7 +1053,7 @@ export default function HomePage() {
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-bold text-stone-700">
+                    <label className="mb-1 block text-xs font-bold text-pink-900">
                       Your Comment *
                     </label>
                     <textarea
@@ -1100,12 +1062,12 @@ export default function HomePage() {
                       value={reviewerComment}
                       onChange={(e) => setReviewerComment(e.target.value)}
                       placeholder="How was the fragrance, packaging, or delivery?"
-                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs focus:border-rose-500 focus:outline-none"
+                      className="w-full rounded-xl border border-pink-200 bg-white px-3 py-2 text-xs focus:border-pink-500 focus:outline-none"
                     />
                   </div>
 
                   {reviewNotice && (
-                    <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
+                    <p className="rounded-xl bg-pink-50 px-3 py-2 text-xs font-bold text-pink-800">
                       {reviewNotice}
                     </p>
                   )}
@@ -1113,7 +1075,7 @@ export default function HomePage() {
                   <button
                     type="submit"
                     disabled={submittingReview}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-stone-900 py-2.5 text-xs font-extrabold text-white transition hover:bg-rose-700 disabled:opacity-60"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-pink-600 py-2.5 text-xs font-extrabold text-white transition hover:bg-pink-700 disabled:opacity-60"
                   >
                     <Send className="h-3.5 w-3.5" />
                     <span>
@@ -1128,10 +1090,10 @@ export default function HomePage() {
       </main>
 
       {/* Footer */}
-      <footer className="mt-10 border-t border-stone-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 px-4 py-8 text-xs text-stone-500 sm:flex-row sm:items-center sm:px-6 lg:px-8">
+      <footer className="mt-10 border-t border-pink-100 bg-pink-50/40">
+        <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-4 px-4 py-8 text-xs text-pink-900/75 sm:flex-row sm:items-center sm:px-6 lg:px-8">
           <div>
-            <p className="font-extrabold text-stone-800">RM Pixel &amp; Glam</p>
+            <p className="font-extrabold text-pink-950">RM Pixel &amp; Glam</p>
             <p className="mt-0.5">
               Authentic perfumes, facial skincare, hair care &amp; daily glam
               essentials in Cape Coast.
@@ -1141,7 +1103,7 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setIsFlyerOpen(true)}
-              className="inline-flex items-center gap-1 font-bold text-rose-700 hover:underline"
+              className="inline-flex items-center gap-1 font-bold text-pink-700 hover:underline"
             >
               <Sparkles className="h-3.5 w-3.5" />
               <span>Share Store Flyer</span>
@@ -1150,14 +1112,14 @@ export default function HomePage() {
               href={`https://wa.me/${WHATSAPP_NUMBER}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline"
+              className="inline-flex items-center gap-1 font-bold text-pink-700 hover:underline"
             >
               <span>WhatsApp Concierge</span>
               <ArrowUpRight className="h-3.5 w-3.5" />
             </a>
             <Link
               href="/admin"
-              className="font-bold text-stone-700 hover:text-rose-700"
+              className="font-bold text-pink-900 hover:text-pink-600"
             >
               Admin Dashboard
             </Link>
@@ -1171,17 +1133,17 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => setIsBagOpen(true)}
-            className="flex w-full items-center justify-between rounded-full bg-stone-950 px-5 py-3.5 text-white shadow-2xl ring-1 ring-rose-400/40 transition active:scale-[0.99]"
+            className="flex w-full items-center justify-between rounded-full bg-pink-600 px-5 py-3.5 text-white shadow-2xl ring-2 ring-white transition active:scale-[0.99]"
           >
             <div className="flex items-center gap-2.5">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-rose-600 text-xs font-extrabold text-white">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-xs font-extrabold text-pink-700">
                 {totalCartCount}
               </span>
               <span className="text-xs font-extrabold tracking-wide">
                 View Glam Bag
               </span>
             </div>
-            <span className="text-sm font-extrabold text-rose-300">
+            <span className="text-sm font-extrabold text-pink-100">
               ₵{subtotal.toFixed(2)} →
             </span>
           </button>
@@ -1192,21 +1154,21 @@ export default function HomePage() {
       {activeProduct && (
         <div
           onClick={() => setActiveProduct(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-pink-950/50 p-4 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-lg overflow-hidden rounded-3xl bg-white shadow-2xl"
+            className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-pink-100 bg-white shadow-2xl"
           >
             <button
               type="button"
               onClick={() => setActiveProduct(null)}
-              className="absolute right-3.5 top-3.5 z-10 rounded-full bg-white/90 p-2 text-stone-700 shadow-xs hover:bg-white"
+              className="absolute right-3.5 top-3.5 z-10 rounded-full bg-white/95 p-2 text-pink-800 shadow-xs hover:bg-pink-50"
             >
               <X className="h-4 w-4" />
             </button>
 
-            <div className="aspect-square max-h-80 w-full bg-rose-50">
+            <div className="aspect-square max-h-80 w-full bg-pink-50">
               {activeProduct.image_url ? (
                 <img
                   src={activeProduct.image_url}
@@ -1214,39 +1176,39 @@ export default function HomePage() {
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-rose-100 to-amber-50 text-sm font-extrabold text-rose-800">
+                <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-pink-100 to-white text-sm font-extrabold text-pink-700">
                   RM Pixel &amp; Glam
                 </div>
               )}
             </div>
 
             <div className="p-5 sm:p-6">
-              <div className="flex items-center justify-between text-xs font-bold text-rose-700">
+              <div className="flex items-center justify-between text-xs font-bold text-pink-600">
                 <span>{activeProduct.category}</span>
-                <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-stone-700">
+                <span className="rounded-full bg-pink-50 px-2.5 py-0.5 text-pink-800">
                   {activeProduct.size}
                 </span>
               </div>
 
-              <h3 className="mt-1.5 text-xl font-extrabold text-stone-900">
+              <h3 className="mt-1.5 text-xl font-extrabold text-pink-950">
                 {activeProduct.name}
               </h3>
 
               <div className="mt-2 flex items-baseline gap-2.5">
-                <span className="text-xl font-extrabold text-stone-900">
+                <span className="text-xl font-extrabold text-pink-950">
                   ₵{Number(activeProduct.price).toFixed(2)}
                 </span>
                 {activeProduct.compare_price &&
                   Number(activeProduct.compare_price) >
                     Number(activeProduct.price) && (
-                    <span className="text-sm text-stone-400 line-through">
+                    <span className="text-sm text-pink-400 line-through">
                       ₵{Number(activeProduct.compare_price).toFixed(2)}
                     </span>
                   )}
               </div>
 
               {activeProduct.description && (
-                <p className="mt-3 text-sm leading-relaxed text-stone-600">
+                <p className="mt-3 text-sm leading-relaxed text-pink-900/75">
                   {activeProduct.description}
                 </p>
               )}
@@ -1259,7 +1221,7 @@ export default function HomePage() {
                     handleAddToCart(activeProduct);
                     setActiveProduct(null);
                   }}
-                  className="flex-1 rounded-full bg-rose-700 py-3 text-sm font-extrabold text-white transition hover:bg-rose-800 disabled:cursor-not-allowed disabled:bg-stone-300"
+                  className="flex-1 rounded-full bg-pink-600 py-3 text-sm font-extrabold text-white transition hover:bg-pink-700 disabled:cursor-not-allowed disabled:bg-pink-200"
                 >
                   {isProductAvailable(activeProduct)
                     ? "Add to Glam Bag"
@@ -1275,23 +1237,23 @@ export default function HomePage() {
       {isBagOpen && (
         <div
           onClick={() => setIsBagOpen(false)}
-          className="fixed inset-0 z-50 flex justify-end bg-black/45 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex justify-end bg-pink-950/45 backdrop-blur-xs"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
+            <div className="flex items-center justify-between border-b border-pink-100 px-5 py-4">
               <div className="flex items-center gap-2">
-                <ShoppingBag className="h-5 w-5 text-rose-700" />
-                <h2 className="text-base font-extrabold text-stone-900">
+                <ShoppingBag className="h-5 w-5 text-pink-600" />
+                <h2 className="text-base font-extrabold text-pink-950">
                   Your Glam Bag ({totalCartCount})
                 </h2>
               </div>
               <button
                 type="button"
                 onClick={() => setIsBagOpen(false)}
-                className="rounded-full p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+                className="rounded-full p-1.5 text-pink-700 hover:bg-pink-50"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1300,11 +1262,11 @@ export default function HomePage() {
             <div className="flex-1 overflow-y-auto px-5 py-4">
               {cart.length === 0 ? (
                 <div className="flex h-64 flex-col items-center justify-center text-center">
-                  <ShoppingBag className="h-10 w-10 text-stone-300" />
-                  <p className="mt-3 text-sm font-bold text-stone-700">
+                  <ShoppingBag className="h-10 w-10 text-pink-200" />
+                  <p className="mt-3 text-sm font-bold text-pink-900">
                     Your Glam Bag is empty
                   </p>
-                  <p className="mt-1 text-xs text-stone-500">
+                  <p className="mt-1 text-xs text-pink-700/70">
                     Add perfumes, skincare, or beauty items to get started.
                   </p>
                 </div>
@@ -1314,9 +1276,9 @@ export default function HomePage() {
                     {cart.map((item) => (
                       <div
                         key={item.id}
-                        className="flex items-center gap-3 rounded-2xl border border-stone-200/80 bg-[#FAF8F5] p-3"
+                        className="flex items-center gap-3 rounded-2xl border border-pink-100 bg-pink-50/50 p-3"
                       >
-                        <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-rose-100/70">
+                        <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-pink-100">
                           {item.image_url ? (
                             <img
                               src={item.image_url}
@@ -1324,17 +1286,17 @@ export default function HomePage() {
                               className="h-full w-full object-cover"
                             />
                           ) : (
-                            <span className="text-[10px] font-extrabold text-rose-800">
+                            <span className="text-[10px] font-extrabold text-pink-700">
                               RM
                             </span>
                           )}
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-extrabold text-stone-900">
+                          <p className="truncate text-sm font-extrabold text-pink-950">
                             {item.name}
                           </p>
-                          <p className="text-xs text-stone-500">
+                          <p className="text-xs text-pink-700/75">
                             {item.size} • ₵{Number(item.price).toFixed(2)} each
                           </p>
 
@@ -1342,24 +1304,24 @@ export default function HomePage() {
                             <button
                               type="button"
                               onClick={() => handleUpdateQuantity(item.id, -1)}
-                              className="flex h-7 w-7 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 hover:border-rose-400"
+                              className="flex h-7 w-7 items-center justify-center rounded-full border border-pink-200 bg-white text-pink-800 hover:border-pink-400"
                             >
                               <Minus className="h-3.5 w-3.5" />
                             </button>
-                            <span className="min-w-5 text-center text-xs font-extrabold">
+                            <span className="min-w-5 text-center text-xs font-extrabold text-pink-950">
                               {item.quantity}
                             </span>
                             <button
                               type="button"
                               onClick={() => handleUpdateQuantity(item.id, 1)}
-                              className="flex h-7 w-7 items-center justify-center rounded-full border border-stone-300 bg-white text-stone-700 hover:border-rose-400"
+                              className="flex h-7 w-7 items-center justify-center rounded-full border border-pink-200 bg-white text-pink-800 hover:border-pink-400"
                             >
                               <Plus className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
                               onClick={() => handleRemoveItem(item.id)}
-                              className="ml-auto rounded-full p-1.5 text-stone-400 hover:bg-red-50 hover:text-red-600"
+                              className="ml-auto rounded-full p-1.5 text-pink-400 hover:bg-pink-100 hover:text-pink-700"
                               title="Remove item"
                             >
                               <Trash2 className="h-4 w-4" />
@@ -1374,17 +1336,17 @@ export default function HomePage() {
                   <form
                     id="checkout-form"
                     onSubmit={handleCheckoutSubmit}
-                    className="mt-6 space-y-3 border-t border-stone-200 pt-5"
+                    className="mt-6 space-y-3 border-t border-pink-100 pt-5"
                   >
                     <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-extrabold text-stone-900">
+                      <h3 className="text-sm font-extrabold text-pink-950">
                         Delivery &amp; Order Details
                       </h3>
                       {isRepeatBuyerLoaded && (
                         <button
                           type="button"
                           onClick={handleClearSavedBuyerInfo}
-                          className="text-[11px] font-bold text-rose-700 underline hover:text-rose-800"
+                          className="text-[11px] font-bold text-pink-600 underline hover:text-pink-800"
                         >
                           Clear saved info
                         </button>
@@ -1392,14 +1354,14 @@ export default function HomePage() {
                     </div>
 
                     {isRepeatBuyerLoaded && (
-                      <p className="rounded-xl bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-950">
-                        Welcome back! Your saved Cape Coast details were
+                      <p className="rounded-xl bg-pink-50 px-3 py-1.5 text-[11px] font-bold text-pink-800">
+                        Welcome back! Your saved delivery details were
                         auto-filled.
                       </p>
                     )}
 
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-stone-700">
+                      <label className="mb-1 block text-xs font-bold text-pink-900">
                         Full Name *
                       </label>
                       <input
@@ -1408,12 +1370,12 @@ export default function HomePage() {
                         value={customerName}
                         onChange={(e) => setCustomerName(e.target.value)}
                         placeholder="e.g., Akosua Mensah"
-                        className="w-full rounded-xl border border-stone-200 px-3.5 py-2.5 text-sm focus:border-rose-500 focus:outline-none"
+                        className="w-full rounded-xl border border-pink-200 px-3.5 py-2.5 text-sm focus:border-pink-500 focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-stone-700">
+                      <label className="mb-1 block text-xs font-bold text-pink-900">
                         Phone / WhatsApp Number *
                       </label>
                       <input
@@ -1422,49 +1384,36 @@ export default function HomePage() {
                         value={customerPhone}
                         onChange={(e) => setCustomerPhone(e.target.value)}
                         placeholder="e.g., 024 000 0000"
-                        className="w-full rounded-xl border border-stone-200 px-3.5 py-2.5 text-sm focus:border-rose-500 focus:outline-none"
+                        className="w-full rounded-xl border border-pink-200 px-3.5 py-2.5 text-sm focus:border-pink-500 focus:outline-none"
                       />
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-stone-700">
-                        Cape Coast Delivery Zone *
-                      </label>
-                      <select
-                        value={deliveryZone}
-                        onChange={(e) => setDeliveryZone(e.target.value)}
-                        className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm font-semibold focus:border-rose-500 focus:outline-none"
-                      >
-                        {DELIVERY_ZONES.map((z) => (
-                          <option key={z.label} value={z.label}>
-                            {z.label} (+₵{z.fee.toFixed(2)})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="mb-1 block text-xs font-bold text-stone-700">
-                        Landmark / Hostel / House No. *
+                      <label className="mb-1 block text-xs font-bold text-pink-900">
+                        Client Location / Landmark / Hostel *
                       </label>
                       <textarea
                         rows={2}
                         required
                         value={deliveryAddress}
                         onChange={(e) => setDeliveryAddress(e.target.value)}
-                        placeholder="e.g., Near Palace / Valco Hall / Kotokuraba market"
-                        className="w-full rounded-xl border border-stone-200 px-3.5 py-2.5 text-sm focus:border-rose-500 focus:outline-none"
+                        placeholder="e.g., Kotokuraba, UCC Valco Hall, Pedu..."
+                        className="w-full rounded-xl border border-pink-200 px-3.5 py-2.5 text-sm focus:border-pink-500 focus:outline-none"
                       />
+                      <p className="mt-1 text-[11px] font-medium text-pink-700/80">
+                        Delivery fee is charged according to your exact client
+                        location.
+                      </p>
                     </div>
 
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-stone-700">
+                      <label className="mb-1 block text-xs font-bold text-pink-900">
                         Payment Preference
                       </label>
                       <select
                         value={paymentMethod}
                         onChange={(e) => setPaymentMethod(e.target.value)}
-                        className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm font-semibold focus:border-rose-500 focus:outline-none"
+                        className="w-full rounded-xl border border-pink-200 bg-white px-3.5 py-2.5 text-sm font-semibold focus:border-pink-500 focus:outline-none"
                       >
                         {PAYMENT_METHODS.map((pm) => (
                           <option key={pm} value={pm}>
@@ -1475,7 +1424,7 @@ export default function HomePage() {
                     </div>
 
                     {orderError && (
-                      <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                      <p className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
                         {orderError}
                       </p>
                     )}
@@ -1485,28 +1434,22 @@ export default function HomePage() {
             </div>
 
             {cart.length > 0 && (
-              <div className="border-t border-stone-200 bg-stone-50 px-5 py-4">
-                <div className="space-y-1 text-xs text-stone-600">
+              <div className="border-t border-pink-100 bg-pink-50/50 px-5 py-4">
+                <div className="space-y-1 text-xs text-pink-900/80">
                   <div className="flex justify-between">
-                    <span>Items Subtotal</span>
-                    <span className="font-bold text-stone-800">
-                      ₵{subtotal.toFixed(2)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Delivery ({deliveryZone})</span>
-                    <span className="font-bold text-stone-800">
-                      ₵{deliveryFee.toFixed(2)}
+                    <span>Delivery Fee</span>
+                    <span className="font-bold text-pink-700">
+                      By client location
                     </span>
                   </div>
                 </div>
 
-                <div className="mt-2 flex items-center justify-between border-t border-stone-200 pt-2">
-                  <span className="text-sm font-bold text-stone-700">
-                    Total
+                <div className="mt-2 flex items-center justify-between border-t border-pink-200/70 pt-2">
+                  <span className="text-sm font-bold text-pink-900">
+                    Items Total
                   </span>
-                  <span className="text-lg font-extrabold text-stone-900">
-                    ₵{grandTotal.toFixed(2)}
+                  <span className="text-lg font-extrabold text-pink-950">
+                    ₵{subtotal.toFixed(2)}
                   </span>
                 </div>
 
@@ -1514,7 +1457,7 @@ export default function HomePage() {
                   type="submit"
                   form="checkout-form"
                   disabled={submittingOrder}
-                  className="mt-3 w-full rounded-full bg-rose-700 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-rose-800 disabled:opacity-60"
+                  className="mt-3 w-full rounded-full bg-pink-600 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-pink-700 disabled:opacity-60"
                 >
                   {submittingOrder ? "Placing Order..." : "Place Order"}
                 </button>
@@ -1523,14 +1466,14 @@ export default function HomePage() {
                   href={buildWhatsAppOrderUrl()}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-full border border-emerald-600 bg-emerald-50 py-2.5 text-xs font-extrabold text-emerald-900 transition hover:bg-emerald-100"
+                  className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-full border border-pink-300 bg-white py-2.5 text-xs font-extrabold text-pink-800 transition hover:bg-pink-50"
                 >
-                  <MessageCircle className="h-4 w-4 text-emerald-700" />
+                  <MessageCircle className="h-4 w-4 text-pink-600" />
                   <span>Order via WhatsApp Instead</span>
                 </a>
 
-                <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[11px] text-stone-500">
-                  <ShieldCheck className="h-3.5 w-3.5 text-rose-700" />
+                <p className="mt-2.5 flex items-center justify-center gap-1.5 text-[11px] text-pink-700/80">
+                  <ShieldCheck className="h-3.5 w-3.5 text-pink-600" />
                   <span>Direct order confirmation &amp; instant receipt</span>
                 </p>
               </div>
